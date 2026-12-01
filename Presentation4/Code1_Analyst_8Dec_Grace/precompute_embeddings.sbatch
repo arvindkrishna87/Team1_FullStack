@@ -31,5 +31,5 @@ cd /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace
 
 python3 precompute_pooled_features.py \
     --patches_dir /projects/e32998/patch_images \
-    --embeddings_dir /projects/e32998/STAT390_Fall2026/Team1_FullStack/patch_embeddings \
+    --embeddings_dir /projects/e32998/patch_embeddings \
     --kimianet_ckpt /path/to/UNI2.pth 
