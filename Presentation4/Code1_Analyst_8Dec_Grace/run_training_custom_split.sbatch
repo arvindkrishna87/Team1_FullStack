@@ -9,7 +9,7 @@
 #SBATCH --output=outputs.out
 #SBATCH --error=errors.err
 #SBATCH --mail-type=ALL                   # Send email on begin, end, and fail
-#SBATCH --mail-user=<email>  # Your NU email
+#SBATCH --mail-user=gracefan2027@u.northwestern.edu  # Your NU email
 
 module purge
 module load python-anaconda3/2019.10
@@ -25,11 +25,11 @@ python3 -m pip install -r /projects/e32998/STAT390_Fall2026/Team6_InstructionalT
 python3 -m pip install --upgrade certifi
 export SSL_CERT_FILE="$(python -m certifi)"
 
-cd /path_to_directory
+cd /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace
 
 python3 main.py \
     --analyze_attention \
     --attention_top_n 8 \
     --per_slice_cap 500 \
     --max_slices_per_stain 5 \
-    --load_splits /path_to_splits
+    --load_splits /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/no_train_val_leakage_splits/

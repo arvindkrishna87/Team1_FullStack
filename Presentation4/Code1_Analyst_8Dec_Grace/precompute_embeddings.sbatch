@@ -9,7 +9,7 @@
 #SBATCH --output=precompute_pooled_features.out
 #SBATCH --error=precompute_pooled_features.err
 #SBATCH --mail-type=ALL                   # Send email on begin, end, and fail
-#SBATCH --mail-user=krish@northwestern.edu  # Your NU email
+#SBATCH --mail-user=gracefan2027@u.northwestern.edu  # Your NU email
 
 module purge
 module load python-anaconda3/2019.10
@@ -31,5 +31,5 @@ cd <enter path of script>
 
 python3 precompute_pooled_features.py \
     --patches_dir /projects/e32998/patches_benign_split \
-    --embeddings_dir /projects/e32998/STAT390_Fall2026/<insert Team directory>patch_embeddings_UNI2 \
+    --embeddings_dir /projects/e32998/STAT390_Fall2026/Team1_FullStack/patch_embeddings \
     --kimianet_ckpt /path/to/UNI2.pth 

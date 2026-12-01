@@ -9,7 +9,7 @@
 #SBATCH --output=splits_output.out
 #SBATCH --error=splits_error.err
 #SBATCH --mail-type=ALL                   # Send email on begin, end, and fail
-#SBATCH --mail-user=<email>  # Your NU email
+#SBATCH --mail-user=gracefan2027@u.northwestern.edu  # Your NU email
 
 module purge
 module load python-anaconda3/2019.10
@@ -25,11 +25,11 @@ python3 -m pip install -r /path/to/requirements.txt
 python3 -m pip install --upgrade certifi
 export SSL_CERT_FILE="$(python -m certifi)"
 
-cd /path_to_file_directory # path to file directory
+cd /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace # path to file directory
 
 # without loading checkpoints, trying 5 diff train / test splits
 
 python3 make_splits.py \
-    --labels_csv path_to/extra_benign_case_grade_match.csv \
-    --patches_dir /projects/e32998/patches_benign_split \
-    --save_dir /path_to/no_train_val_leakage_splits # directory where splits are saved to
+    --labels_csv /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/extra_benign_case_grade_match.csv \
+    --patches_dir /projects/e32998/patch_images \
+    --save_dir /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/no_train_val_leakage_splits # directory where splits are saved to
