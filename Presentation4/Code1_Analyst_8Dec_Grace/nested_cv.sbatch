@@ -19,10 +19,10 @@
 #SBATCH --mem=64G
 #SBATCH --array=0-4
 #SBATCH --job-name=NESTED_CV
-#SBATCH --output=/home/netid/Presentation4_base_code/logs/%x_%A_%a.out
-#SBATCH --error=/home/netid/Presentation4_base_code/logs/%x_%A_%a.err
+#SBATCH --output=/home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/logs/%x_%A_%a.out
+#SBATCH --error=/home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/logs/%x_%A_%a.err
 #SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=your-email@northwestern.edu
+#SBATCH --mail-user=gracefan2027@u.northwestern.edu
 
 module purge
 module load python-anaconda3/2019.10
@@ -33,7 +33,7 @@ echo "Job ID: ${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}"
 echo "Start time: $(date)"
 echo "Host: $(hostname)"
 
-cd /home/netid/Presentation4_base_code || exit 1
+cd /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace || exit 1
 
 FOLDS=(A B C D E)
 OUTER=${FOLDS[$SLURM_ARRAY_TASK_ID]}

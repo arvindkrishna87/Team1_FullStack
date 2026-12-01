@@ -566,6 +566,7 @@ def run_lockstep(
     stop_reference = float("inf")
     epochs_without_improvement = 0
     mean_curve: List[float] = []
+    best_model_states = {} # new
 
     for epoch in range(max_epochs):
         fold_losses = []
@@ -582,6 +583,14 @@ def run_lockstep(
             best_mean = mean_loss
             selected_epochs = epoch + 1
             selected_fold_losses = list(fold_losses)
+            # new
+            best_model_states = {
+                fold["val_group"]: {
+                    key: value.detach().to("cpu", copy=True)
+                    for key, value in trainer.model.state_dict().items()
+                }
+                for trainer, fold in zip(trainers, folds)
+            }
         if mean_loss < stop_reference - min_delta:
             stop_reference = mean_loss
             epochs_without_improvement = 0
@@ -607,6 +616,7 @@ def run_lockstep(
         "best_mean": best_mean,
         "fold_losses": selected_fold_losses,
         "mean_curve": mean_curve,
+        "best_model_states": best_model_states, # new
     }
 
 
@@ -796,6 +806,17 @@ def run_one_trial(
             min_epochs=min_epochs,
         )
         _save_trial_curves(curve_path, trainers, folds, result)
+        # new
+        inner_checkpoint_path = curve_path.replace(".npz", "_inner_models.pth")
+        torch.save(
+            {
+                "model_states": result["best_model_states"],
+                "hparams": hparams,
+                "selected_epochs": result["selected_epochs"],
+                "pooled_dim": pooled_dim,
+            },
+            inner_checkpoint_path,
+        )
         trial.set_user_attr("selected_epochs", int(result["selected_epochs"]))
         trial.set_user_attr("mean_val_at_selected", float(result["best_mean"]))
         trial.set_user_attr("mean_val_curve", [float(v) for v in result["mean_curve"]])
@@ -1009,6 +1030,105 @@ def evaluate_once(model: nn.Module, loader: DataLoader, device: torch.device) ->
         raise RuntimeError("The held-out evaluation saw no cases.")
     return pd.DataFrame(rows)
 
+# new
+def evaluate_ensemble(
+    checkpoint_path,
+    test_loader,
+    device,
+    pooled_dim,
+    outer_dir,
+    outer,
+):
+    """Evaluate four inner models and their probability ensemble."""
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location="cpu",
+    )
+    hparams = checkpoint["hparams"]
+    model_states = checkpoint["model_states"]
+    expected_groups = set(GROUP_NAMES) - {outer}
+    if set(model_states) != expected_groups:
+        raise RuntimeError("Incorrect inner model groups.")
+    ensemble_predictions = None
+    probability_columns = []
+    member_metrics = []
+    for val_group, state in sorted(model_states.items()):
+        inner_model = build_model(
+            hparams,
+            seed=0,
+            pooled_dim=pooled_dim,
+        ).to(device)
+        inner_model.load_state_dict(state)
+        torch.save(
+            {
+                "model_state_dict": state,
+                "hparams": hparams,
+                "selected_epochs": checkpoint["selected_epochs"],
+                "pooled_dim": pooled_dim,
+                "val_group": val_group,
+            },
+            os.path.join(
+                outer_dir,
+                f"inner_val_{val_group}.pth",
+            ),
+        )
+        member_predictions = evaluate_once(
+            inner_model,
+            test_loader,
+            device,
+        )
+        member_predictions.to_csv(
+            os.path.join(
+                outer_dir,
+                f"inner_val_{val_group}_predictions.csv",
+            ),
+            index=False,
+        )
+        metrics = classification_metrics(
+            member_predictions["true_label"],
+            member_predictions["predicted_label"],
+        )
+        confidence = (
+            member_predictions["prob_high_grade"] - 0.5
+        ).abs().mean() * 2
+        member_metrics.append({
+            "outer_test_fold": outer,
+            "model": f"inner_val_{val_group}",
+            **metrics,
+            "mean_confidence": confidence,
+        })
+        prob_col = f"prob_high_grade_inner_{val_group}"
+        probability_columns.append(prob_col)
+        member_predictions = member_predictions[
+            ["case_id", "true_label", "prob_high_grade"]
+        ].rename(columns={
+            "prob_high_grade": prob_col,
+        })
+        if ensemble_predictions is None:
+            ensemble_predictions = member_predictions
+        else:
+            ensemble_predictions = ensemble_predictions.merge(
+                member_predictions,
+                on=["case_id", "true_label"],
+                how="outer",
+                validate="one_to_one",
+            )
+        del inner_model
+    if ensemble_predictions[probability_columns].isna().any().any():
+        raise RuntimeError("Inner models predicted different test cases.")
+    ensemble_predictions["prob_high_grade"] = (ensemble_predictions[probability_columns].mean(axis=1))
+    ensemble_predictions["prob_benign"] = (1 - ensemble_predictions["prob_high_grade"])
+    ensemble_predictions["predicted_label"] = (ensemble_predictions["prob_high_grade"] > 0.5).astype(int)
+    ensemble_predictions["correct"] = (
+        ensemble_predictions["predicted_label"]
+        == ensemble_predictions["true_label"]
+    )
+    ensemble_predictions["member_prob_std"] = (
+        ensemble_predictions[probability_columns].std(
+            axis=1, ddof=0
+        )
+    )
+    return ensemble_predictions, pd.DataFrame(member_metrics)
 
 def _plot_inner_val_loss(
     path: str,
@@ -1166,10 +1286,14 @@ def configuration_text(hparams: Dict[str, float], selected_epochs: int) -> str:
     return json.dumps(ordered, sort_keys=False)
 
 
-def write_pooled_results(output_dir: str) -> Optional[str]:
+def write_pooled_results( # updated
+    output_dir: str,
+    prediction_filename: str = "predictions.csv",
+    results_filename: str = "nested_results.csv",
+) -> Optional[str]:
     fold_rows = []
     for name in GROUP_NAMES:
-        pred_path = os.path.join(output_dir, f"outer_{name}", "predictions.csv")
+        pred_path = os.path.join(output_dir, f"outer_{name}", prediction_filename) # updated
         meta_path = os.path.join(output_dir, f"outer_{name}", "best_params.json")
         if not (os.path.isfile(pred_path) and os.path.isfile(meta_path)):
             return None
@@ -1186,7 +1310,7 @@ def write_pooled_results(output_dir: str) -> Optional[str]:
             }
         )
     table = metrics_table(fold_rows)
-    path = os.path.join(output_dir, "nested_results.csv")
+    path = os.path.join(output_dir, results_filename) # updated
     table.to_csv(path, index=False)
     print(f"Wrote {path}")
     return path
@@ -1400,6 +1524,129 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
     study_dir = os.path.join(outer_dir, "study_widened" if widened else "study")
     curve_file = os.path.join(study_dir, "curves", f"trial_{best.number:04d}.npz")
     plot_dir = os.path.join(outer_dir, "plots")
+    # new
+    inner_checkpoint_path = curve_file.replace(".npz", "_inner_models.pth")
+    if not os.path.isfile(inner_checkpoint_path):
+        raise FileNotFoundError(f"Missing inner checkpoints: {inner_checkpoint_path}")
+    ensemble_predictions, member_metrics = evaluate_ensemble(
+        inner_checkpoint_path,
+        test_loader,
+        device,
+        prepared["pooled_dim"],
+        outer_dir,
+        outer,
+    )
+    if (
+        set(ensemble_predictions["case_id"]) != test_cases
+        or ensemble_predictions["case_id"].duplicated().any()
+        or set(predictions["case_id"]) != test_cases
+        or predictions["case_id"].duplicated().any()
+    ):
+        raise RuntimeError("Incorrect held-out test cases.")
+    ensemble_pred_path = os.path.join(outer_dir, "ensemble_predictions.csv")
+    ensemble_predictions.to_csv(
+        ensemble_pred_path,
+        index=False,
+    )
+    ensemble_metrics = classification_metrics(
+        ensemble_predictions["true_label"],
+        ensemble_predictions["predicted_label"],
+    )
+    ensemble_confidence = (ensemble_predictions["prob_high_grade"] - 0.5).abs().mean() * 2
+    refit_confidence = (predictions["prob_high_grade"] - 0.5).abs().mean() * 2
+    model_comparison = pd.concat(
+        [
+            member_metrics,
+            pd.DataFrame([
+                {
+                    "outer_test_fold": outer,
+                    "model": "ensemble",
+                    **ensemble_metrics,
+                    "mean_confidence": ensemble_confidence,
+                },
+                {
+                    "outer_test_fold": outer,
+                    "model": "refit",
+                    **metrics,
+                    "mean_confidence": refit_confidence,
+                },
+            ]),
+        ],
+        ignore_index=True,
+    )
+    model_comparison.to_csv(
+        os.path.join(outer_dir, "model_comparison.csv"),
+        index=False,
+    )
+    print(f"Outer {outer} model comparison:")
+    print(model_comparison.to_string(index=False))
+
+    # new
+    refit_comparison = predictions[
+        [
+            "case_id",
+            "true_label",
+            "prob_high_grade",
+            "predicted_label",
+            "correct",
+        ]
+    ].rename(columns={
+        "prob_high_grade": "refit_prob",
+        "predicted_label": "refit_pred",
+        "correct": "refit_correct",
+    })
+    ensemble_comparison = ensemble_predictions.rename(
+        columns={
+            "prob_high_grade": "ensemble_prob",
+            "predicted_label": "ensemble_pred",
+            "correct": "ensemble_correct",
+        }
+    )
+    comparison = refit_comparison.merge(
+        ensemble_comparison,
+        on=["case_id", "true_label"],
+        how="outer",
+        validate="one_to_one",
+    )
+    if comparison[["refit_prob", "ensemble_prob"]].isna().any().any():
+        raise RuntimeError("Refit and ensemble test cases differ.")
+    comparison["outer_fold"] = outer
+
+    # Change in predicted probability
+    comparison["prob_change"] = (comparison["ensemble_prob"] - comparison["refit_prob"])
+    # Whether the predicted class changed
+    comparison["prediction_changed"] = (comparison["ensemble_pred"] != comparison["refit_pred"])
+    # Direction of classification change
+    comparison["change_direction"] = np.select(
+        [
+            (comparison["refit_pred"] == 0)
+            & (comparison["ensemble_pred"] == 1),
+
+            (comparison["refit_pred"] == 1)
+            & (comparison["ensemble_pred"] == 0),
+        ],
+        [
+            "benign to high-grade",
+            "high-grade to benign",
+        ],
+        default="unchanged",
+    )
+    # Whether ensembling improved the prediction
+    comparison["incorrect_to_correct"] = ((~comparison["refit_correct"]) & comparison["ensemble_correct"])
+    comparison["correct_to_incorrect"] = (comparison["refit_correct"] & (~comparison["ensemble_correct"]))
+    # Compare confidence
+    comparison["refit_confidence"] = (comparison["refit_prob"] - 0.5).abs() * 2
+    comparison["ensemble_confidence"] = (comparison["ensemble_prob"] - 0.5).abs() * 2
+    comparison["confidence_change"] = (comparison["ensemble_confidence"] - comparison["refit_confidence"])
+    comparison.to_csv(
+        os.path.join(outer_dir, "prediction_comparison.csv"),
+        index=False,
+    )
+    comparison[comparison["prediction_changed"]].to_csv(
+        os.path.join(outer_dir, "changed_predictions.csv"),
+        index=False,
+    )
+
     if os.path.isfile(curve_file):
         save_curve_plots(curve_file, refit_updates, refit_epochs, refit_test_epochs, plot_dir, outer)
     else:
@@ -1438,10 +1685,17 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
         "checkpoint": checkpoint_path,
         "predictions": pred_path,
         "refit_curves": curve_path,
+        "ensemble_metrics": ensemble_metrics, # new
+        "ensemble_predictions": ensemble_pred_path, # new
+        "ensemble_checkpoint": inner_checkpoint_path, # new
+        "ensemble_confidence": ensemble_confidence, # new
+        "refit_confidence": refit_confidence, # new
+        "member_metrics": member_metrics.to_dict(orient="records"),
     }
     with open(os.path.join(outer_dir, "best_params.json"), "w", encoding="utf-8") as handle:
         json.dump(_json_ready(record), handle, indent=2)
     write_pooled_results(args.output_dir)
+    write_pooled_results(args.output_dir, prediction_filename="ensemble_predictions.csv", results_filename="ensemble_results.csv") # new
 
 
 def save_curve_plots_refit_only(refit_updates, refit_epochs, refit_test_epochs, plot_dir: str, outer_name: str) -> None:
@@ -1515,6 +1769,7 @@ def main() -> None:
         print("=" * 80)
         run_outer_fold(args, outer, prepared, device)
     write_pooled_results(args.output_dir)
+    write_pooled_results(args.output_dir, prediction_filename="ensemble_predictions.csv", results_filename="ensemble_results.csv") # new
 
 
 if __name__ == "__main__":
