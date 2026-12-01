@@ -25,11 +25,11 @@ python3 -m pip install -r /path/to/requirements.txt
 python3 -m pip install --upgrade certifi
 export SSL_CERT_FILE="$(python -m certifi)"
 
-cd <enter path of script>
-
+cd /home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace
+    
 # without loading checkpoints, trying 5 diff train / test splits
 
 python3 precompute_pooled_features.py \
-    --patches_dir /projects/e32998/patches_benign_split \
+    --patches_dir /projects/e32998/patch_images \
     --embeddings_dir /projects/e32998/STAT390_Fall2026/Team1_FullStack/patch_embeddings \
     --kimianet_ckpt /path/to/UNI2.pth 
