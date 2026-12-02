@@ -1,9 +1,0 @@
-Traceback (most recent call last):
-  File "/gpfs/home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/nested_cv.py", line 1776, in <module>
-    main()
-  File "/gpfs/home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/nested_cv.py", line 1755, in main
-    groups = load_groups(args.groups_npz)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/gpfs/home/cwh6075/Team1_FullStack/Presentation4/Code1_Analyst_8Dec_Grace/nested_cv.py", line 356, in load_groups
-    raise FileNotFoundError(f"Missing group file {path}. Run make_nested_splits.py first.")
-FileNotFoundError: Missing group file nested_splits/nested_groups.npz. Run make_nested_splits.py first.
