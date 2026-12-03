@@ -1032,32 +1032,27 @@ def evaluate_once(model: nn.Module, loader: DataLoader, device: torch.device) ->
 
 # new
 def evaluate_ensemble(
-    checkpoint_path,
+    checkpoint_paths,
     test_loader,
     device,
     pooled_dim,
     outer_dir,
     outer,
 ):
-    """Evaluate four inner models and their probability ensemble."""
-    checkpoint = torch.load(
-        checkpoint_path,
-        map_location="cpu",
-    )
-    hparams = checkpoint["hparams"]
-    model_states = checkpoint["model_states"]
+    """Evaluate four individually selected inner models."""
     expected_groups = set(GROUP_NAMES) - {outer}
-    if set(model_states) != expected_groups:
+    if set(checkpoint_paths) != expected_groups:
         raise RuntimeError("Incorrect inner model groups.")
     ensemble_predictions = None
     probability_columns = []
     member_metrics = []
-    for val_group, state in sorted(model_states.items()):
-        inner_model = build_model(
-            hparams,
-            seed=0,
-            pooled_dim=pooled_dim,
-        ).to(device)
+    for val_group, checkpoint_path in sorted(
+        checkpoint_paths.items()
+    ):
+        checkpoint = torch.load(checkpoint_path, map_location="cpu",)
+        hparams = checkpoint["hparams"]
+        state = checkpoint["model_states"][val_group]
+        inner_model = build_model(hparams, seed=0, pooled_dim=pooled_dim).to(device)
         inner_model.load_state_dict(state)
         torch.save(
             {
@@ -1096,6 +1091,8 @@ def evaluate_ensemble(
             "model": f"inner_val_{val_group}",
             **metrics,
             "mean_confidence": confidence,
+            "selected_epochs": checkpoint["selected_epochs"],
+            **hparams,
         })
         prob_col = f"prob_high_grade_inner_{val_group}"
         probability_columns.append(prob_col)
@@ -1300,10 +1297,16 @@ def write_pooled_results( # updated
         predictions = pd.read_csv(pred_path)
         meta = json.load(open(meta_path, encoding="utf-8"))
         metrics = classification_metrics(predictions["true_label"], predictions["predicted_label"])
+        if prediction_filename == "ensemble_predictions.csv":
+            if "ensemble_hparams" not in meta:
+                return None
+            selected_configuration = json.dumps(meta["ensemble_hparams"])
+        else:
+            selected_configuration = configuration_text(meta["hparams"], int(meta["selected_epochs"]))
         fold_rows.append(
             {
                 "outer_test_fold": name,
-                "selected_configuration": configuration_text(meta["hparams"], int(meta["selected_epochs"])),
+                "selected_configuration": selected_configuration,
                 "y_true": predictions["true_label"].tolist(),
                 "y_pred": predictions["predicted_label"].tolist(),
                 **metrics,
@@ -1421,6 +1424,19 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
     best = chosen_study.best_trial
     hparams = decode_hparams(best.params)
     selected_epochs = int(best.user_attrs["selected_epochs"])
+    # new
+    completed_trials = [t for t in chosen_study.trials
+                        if t.state == optuna.trial.TrialState.COMPLETE]
+    best_inner_trials = {}
+    for fold in folds:
+        val_group = fold["val_group"]
+        best_inner_trials[val_group] = min(completed_trials,
+                                           key=lambda t: t.user_attrs[f"val_{val_group}_at_selected"])
+        print(f"Inner model {val_group}: "
+              f"best trial = {best_inner_trials[val_group].number}, "
+              f"validation loss = "
+              f"{best_inner_trials[val_group].user_attrs[f'val_{val_group}_at_selected']:.4f}")
+    
     if selected_epochs < 1:
         raise RuntimeError(f"Selected epoch must be positive, got {selected_epochs}")
     final_edge = assess_edges(hparams, bounds_used)
@@ -1521,21 +1537,22 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
         f"high_grade_recall={metrics['high_grade_recall']:.4f}"
     )
 
+    # new
     study_dir = os.path.join(outer_dir, "study_widened" if widened else "study")
     curve_file = os.path.join(study_dir, "curves", f"trial_{best.number:04d}.npz")
     plot_dir = os.path.join(outer_dir, "plots")
-    # new
-    inner_checkpoint_path = curve_file.replace(".npz", "_inner_models.pth")
-    if not os.path.isfile(inner_checkpoint_path):
-        raise FileNotFoundError(f"Missing inner checkpoints: {inner_checkpoint_path}")
+    inner_checkpoint_paths = {}
+    for val_group, trial in best_inner_trials.items():
+        checkpoint_path_inner = os.path.join(
+            study_dir, "curves", f"trial_{trial.number:04d}_inner_models.pth")
+        if not os.path.isfile(checkpoint_path_inner):
+            raise FileNotFoundError(f"Missing inner checkpoint: {checkpoint_path_inner}")
+        inner_checkpoint_paths[val_group] = checkpoint_path_inner
+
     ensemble_predictions, member_metrics = evaluate_ensemble(
-        inner_checkpoint_path,
-        test_loader,
-        device,
-        prepared["pooled_dim"],
-        outer_dir,
-        outer,
-    )
+        inner_checkpoint_paths, test_loader,
+        device, prepared["pooled_dim"], outer_dir, outer)
+    
     if (
         set(ensemble_predictions["case_id"]) != test_cases
         or ensemble_predictions["case_id"].duplicated().any()
@@ -1569,6 +1586,8 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
                     "model": "refit",
                     **metrics,
                     "mean_confidence": refit_confidence,
+                    "selected_epochs": selected_epochs,
+                    **hparams,
                 },
             ]),
         ],
@@ -1658,6 +1677,16 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
         "outer_test_fold": outer,
         "hparams": hparams,
         "selected_epochs": selected_epochs,
+            # NEW: Individual ensemble configurations
+        "ensemble_hparams": {
+            val_group: {
+                "trial_number": trial.number,
+                "hparams": decode_hparams(trial.params),
+                "selected_epochs": int(trial.user_attrs["selected_epochs"]),
+                "validation_loss": float(trial.user_attrs[f"val_{val_group}_at_selected"])
+            }
+            for val_group, trial in best_inner_trials.items()
+        },
         "mean_val_at_selected": float(best.user_attrs.get("mean_val_at_selected", best.value)),
         "val_at_selected": {
             name: best.user_attrs.get(f"val_{name}_at_selected")
@@ -1687,7 +1716,7 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
         "refit_curves": curve_path,
         "ensemble_metrics": ensemble_metrics, # new
         "ensemble_predictions": ensemble_pred_path, # new
-        "ensemble_checkpoint": inner_checkpoint_path, # new
+        "ensemble_checkpoints": inner_checkpoint_paths, # new
         "ensemble_confidence": ensemble_confidence, # new
         "refit_confidence": refit_confidence, # new
         "member_metrics": member_metrics.to_dict(orient="records"),
