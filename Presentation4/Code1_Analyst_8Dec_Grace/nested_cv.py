@@ -566,7 +566,13 @@ def run_lockstep(
     stop_reference = float("inf")
     epochs_without_improvement = 0
     mean_curve: List[float] = []
-    best_model_states = {} # new
+    # new
+    individual_best_losses = {
+        fold["val_group"]: float("inf")
+        for fold in folds
+    }
+    individual_best_epochs = {}
+    individual_best_states = {}
 
     for epoch in range(max_epochs):
         fold_losses = []
@@ -575,6 +581,14 @@ def run_lockstep(
             trainer.train_epoch(fold["train_loader"])
             val_loss = trainer.validate(fold["val_loader"])
             fold_losses.append(val_loss)
+            val_group = fold["val_group"]
+            if val_loss < individual_best_losses[val_group]:
+                individual_best_losses[val_group] = val_loss
+                individual_best_epochs[val_group] = epoch + 1
+                individual_best_states[val_group] = {
+                    key: value.detach().to("cpu", copy=True)
+                    for key, value in trainer.model.state_dict().items()
+                }
         mean_loss = float(np.mean(fold_losses))
         mean_curve.append(mean_loss)
         epoch_lr = schedule.learning_rate
@@ -584,13 +598,6 @@ def run_lockstep(
             selected_epochs = epoch + 1
             selected_fold_losses = list(fold_losses)
             # new
-            best_model_states = {
-                fold["val_group"]: {
-                    key: value.detach().to("cpu", copy=True)
-                    for key, value in trainer.model.state_dict().items()
-                }
-                for trainer, fold in zip(trainers, folds)
-            }
         if mean_loss < stop_reference - min_delta:
             stop_reference = mean_loss
             epochs_without_improvement = 0
@@ -616,7 +623,9 @@ def run_lockstep(
         "best_mean": best_mean,
         "fold_losses": selected_fold_losses,
         "mean_curve": mean_curve,
-        "best_model_states": best_model_states, # new
+        "individual_best_losses": individual_best_losses, # new
+        "individual_best_epochs": individual_best_epochs, # new
+        "individual_best_states": individual_best_states, # new
     }
 
 
@@ -810,9 +819,11 @@ def run_one_trial(
         inner_checkpoint_path = curve_path.replace(".npz", "_inner_models.pth")
         torch.save(
             {
-                "model_states": result["best_model_states"],
+                "model_states": result["individual_best_states"],
                 "hparams": hparams,
                 "selected_epochs": result["selected_epochs"],
+                "individual_best_epochs": result["individual_best_epochs"],
+                "individual_best_losses": result["individual_best_losses"],
                 "pooled_dim": pooled_dim,
             },
             inner_checkpoint_path,
@@ -827,7 +838,11 @@ def run_one_trial(
             shared_lr_schedule(lr_histories, int(result["selected_epochs"])),
         )
         for fold, loss in zip(folds, result["fold_losses"]):
-            trial.set_user_attr(f"val_{fold['val_group']}_at_selected", float(loss))
+            val_group = fold["val_group"]
+            trial.set_user_attr(f"val_{val_group}_at_selected", float(loss))
+            trial.set_user_attr(f"val_{val_group}_best_loss", float(result["individual_best_losses"][val_group]))
+            trial.set_user_attr(f"val_{val_group}_best_epoch", int(result["individual_best_epochs"][val_group]))
+
         return float(result["best_mean"])
     finally:
         del trainers
@@ -1052,13 +1067,16 @@ def evaluate_ensemble(
         checkpoint = torch.load(checkpoint_path, map_location="cpu",)
         hparams = checkpoint["hparams"]
         state = checkpoint["model_states"][val_group]
+        individual_epoch = int(checkpoint["individual_best_epochs"][val_group])
+        individual_val_loss = float(checkpoint["individual_best_losses"][val_group])
         inner_model = build_model(hparams, seed=0, pooled_dim=pooled_dim).to(device)
         inner_model.load_state_dict(state)
         torch.save(
             {
                 "model_state_dict": state,
                 "hparams": hparams,
-                "selected_epochs": checkpoint["selected_epochs"],
+                "selected_epochs": individual_epoch,
+                "validation_loss": individual_val_loss,
                 "pooled_dim": pooled_dim,
                 "val_group": val_group,
             },
@@ -1091,7 +1109,8 @@ def evaluate_ensemble(
             "model": f"inner_val_{val_group}",
             **metrics,
             "mean_confidence": confidence,
-            "selected_epochs": checkpoint["selected_epochs"],
+            "selected_epochs": individual_epoch,
+            "validation_loss": individual_val_loss,
             **hparams,
         })
         prob_col = f"prob_high_grade_inner_{val_group}"
@@ -1425,17 +1444,20 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
     hparams = decode_hparams(best.params)
     selected_epochs = int(best.user_attrs["selected_epochs"])
     # new
-    completed_trials = [t for t in chosen_study.trials
-                        if t.state == optuna.trial.TrialState.COMPLETE]
+    completed_trials = [t for t in chosen_study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     best_inner_trials = {}
     for fold in folds:
         val_group = fold["val_group"]
-        best_inner_trials[val_group] = min(completed_trials,
-                                           key=lambda t: t.user_attrs[f"val_{val_group}_at_selected"])
-        print(f"Inner model {val_group}: "
-              f"best trial = {best_inner_trials[val_group].number}, "
-              f"validation loss = "
-              f"{best_inner_trials[val_group].user_attrs[f'val_{val_group}_at_selected']:.4f}")
+        best_inner_trials[val_group] = min(completed_trials, key=lambda t: t.user_attrs[f"val_{val_group}_best_loss"])
+        selected_trial = best_inner_trials[val_group]
+        print(
+            f"Inner model {val_group}: "
+            f"best trial = {selected_trial.number}, "
+            f"best epoch = "
+            f"{selected_trial.user_attrs[f'val_{val_group}_best_epoch']}, "
+            f"validation loss = "
+            f"{selected_trial.user_attrs[f'val_{val_group}_best_loss']:.4f}"
+        )
     
     if selected_epochs < 1:
         raise RuntimeError(f"Selected epoch must be positive, got {selected_epochs}")
@@ -1682,8 +1704,8 @@ def run_outer_fold(args, outer: str, prepared: Dict[str, Any], device: torch.dev
             val_group: {
                 "trial_number": trial.number,
                 "hparams": decode_hparams(trial.params),
-                "selected_epochs": int(trial.user_attrs["selected_epochs"]),
-                "validation_loss": float(trial.user_attrs[f"val_{val_group}_at_selected"])
+                "selected_epochs": int(trial.user_attrs[f"val_{val_group}_best_epoch"]),
+                "validation_loss": float(trial.user_attrs[f"val_{val_group}_best_loss"])
             }
             for val_group, trial in best_inner_trials.items()
         },

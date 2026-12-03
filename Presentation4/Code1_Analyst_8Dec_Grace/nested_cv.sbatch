@@ -44,7 +44,7 @@ python3 -u nested_cv.py \
     --embeddings_dir /projects/e32998/patch_embeddings \
     --labels_csv /projects/e32998/STAT390_Fall2026/Team6_InstructionalTeam/Code/Presentation4_base_code/extra_benign_case_grade_match.csv \
     --patches_dir /projects/e32998/patch_images \
-    --output_dir nested_cv_runs \
+    --output_dir nested_cv_runs_individual \
     --n_trials 40 \
     --sobol_startup_trials 16 \
     --epochs 30 \
