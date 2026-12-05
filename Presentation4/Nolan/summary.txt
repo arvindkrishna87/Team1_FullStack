@@ -1,0 +1,8 @@
+folds found: ['A', 'B', 'C', 'D', 'E']
+fold A: {'accuracy': 0.95, 'benign_recall': 0.8571428571428571, 'high_grade_recall': 1.0}
+fold B: {'accuracy': 0.85, 'benign_recall': 0.7142857142857143, 'high_grade_recall': 0.9230769230769231}
+fold C: {'accuracy': 1.0, 'benign_recall': 1.0, 'high_grade_recall': 1.0}
+fold D: {'accuracy': 0.9473684210526315, 'benign_recall': 0.8571428571428571, 'high_grade_recall': 1.0}
+fold E: {'accuracy': 0.95, 'benign_recall': 0.8571428571428571, 'high_grade_recall': 1.0}
+pooled (99 cases): {'accuracy': 0.9393939393939394, 'benign_recall': 0.8571428571428571, 'high_grade_recall': 0.984375}
+misclassified: [27, 22, 33, 56, 46, 86]

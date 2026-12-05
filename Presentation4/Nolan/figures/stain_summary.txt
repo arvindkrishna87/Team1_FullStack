@@ -1,0 +1,25 @@
+99 test cases, 76671 patches, accuracy 93.9%, misclassified: [27, 22, 33, 56, 46, 86]
+
+== Stain attention share (slide 44) ==
+H&E      mean 49.0% (median 41.7%) vs 47.5% of patches | dominant (>50%) in 42% of cases | <10% in 10% of cases | top stain in 55% of cases
+Melan-A  mean 34.4% (median 32.0%) vs 28.3% of patches | dominant (>50%) in 25% of cases | <10% in 22% of cases | top stain in 37% of cases
+SOX10    mean 16.6% (median 12.0%) vs 24.2% of patches | dominant (>50%) in 3% of cases | <10% in 47% of cases | top stain in 8% of cases
+  benign     mean shares: H&E 27.1%, Melan-A 45.5%, SOX10 27.4%
+  high-grade mean shares: H&E 61.0%, Melan-A 28.3%, SOX10 10.8%
+  correct       (93) mean shares: H&E 49.0%, Melan-A 33.9%, SOX10 17.1%
+  misclassified (6) mean shares: H&E 48.6%, Melan-A 42.3%, SOX10 9.1%
+
+== Rank by attention (slide 48) ==
+share of all patches: H&E 47.5%, Melan-A 28.3%, SOX10 24.2%
+share of top  1%:   H&E 51.8%, Melan-A 34.4%, SOX10 13.9%
+share of top  5%:   H&E 51.8%, Melan-A 33.5%, SOX10 14.7%
+share of top 10%:   H&E 50.3%, Melan-A 33.3%, SOX10 16.3%
+share of top 25%:   H&E 45.7%, Melan-A 33.2%, SOX10 21.0%
+median rank percentile: H&E 0.54, Melan-A 0.46, SOX10 0.47
+median share of a case's patches that hold 50% of its attention: 5.2%
+
+== Push direction and size (slides 46-47, optional) ==
+H&E      72% push the right way | total |E| per case: right 2.753, wrong 0.225 (net +2.528) | per patch: right 1.06e-02, wrong 2.18e-03
+Melan-A  61% push the right way | total |E| per case: right 2.201, wrong 0.176 (net +2.025) | per patch: right 1.61e-02, wrong 2.05e-03
+SOX10    54% push the right way | total |E| per case: right 0.890, wrong 0.120 (net +0.770) | per patch: right 8.80e-03, wrong 1.40e-03
+spread across cases of the right-way share (IQR): H&E 59%-91%, Melan-A 42%-93%, SOX10 27%-95%
