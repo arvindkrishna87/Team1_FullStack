@@ -31,6 +31,11 @@ Combined version (Team 3 base, three ideas from Team 2):
      On restart that trial is marked FAIL (user attr "interrupted"), does not use
      up the trial budget, and its parameters are queued again so the same point
      (for example a Sobol startup point) is still evaluated.
+
+Updates (Team 1, Presentation 4):
+  1. The underlying nested cv framework and refit methodology are kept the same.
+  2. The four inner models now each track their own best epoch and best weights,
+     and the ensemble is built by averaging the probabilities of the four models.
 """
 
 import argparse
@@ -597,7 +602,7 @@ def run_lockstep(
             best_mean = mean_loss
             selected_epochs = epoch + 1
             selected_fold_losses = list(fold_losses)
-            # new
+        # new
         if mean_loss < stop_reference - min_delta:
             stop_reference = mean_loss
             epochs_without_improvement = 0
@@ -1045,6 +1050,7 @@ def evaluate_once(model: nn.Module, loader: DataLoader, device: torch.device) ->
         raise RuntimeError("The held-out evaluation saw no cases.")
     return pd.DataFrame(rows)
 
+
 # new
 def evaluate_ensemble(
     checkpoint_paths,
@@ -1145,6 +1151,7 @@ def evaluate_ensemble(
         )
     )
     return ensemble_predictions, pd.DataFrame(member_metrics)
+
 
 def _plot_inner_val_loss(
     path: str,
